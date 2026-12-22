@@ -62,6 +62,8 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 .stars .off{color:var(--line)}
 .empty{text-align:center;color:var(--muted);padding:56px 24px;line-height:1.5}
 .empty b{display:block;font-family:var(--serif);font-size:20px;color:var(--ink);margin-bottom:6px}
+.upd{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 88px);z-index:40;display:flex;align-items:center;gap:12px;width:calc(100% - 32px);max-width:440px;padding:10px 10px 10px 16px;border-radius:16px;background:var(--ink);color:var(--bg);box-shadow:var(--shadow);font-size:15px}
+.upd[hidden]{display:none}.upd span{flex:1}
 /* shelf view */
 .viewbtn{flex:none;width:46px;border:1px solid var(--line);border-radius:12px;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--accent)}
 .viewbtn svg{width:22px;height:22px}
@@ -251,6 +253,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
           <input type="file" id="imFile" accept="application/json,.json" hidden>
         </div>
       </div>
+      <button class="btn alt block" id="updCheck">Check for updates</button>
       <div class="ver" id="ver"></div>
     </section>
   </main>
@@ -266,12 +269,13 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
   <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Settings</button>
 </nav>
 
+<div class="upd" id="upd" role="status" hidden><span id="updText"></span><button class="btn small" id="updGo">Update</button></div>
 <div class="sheet" id="sheet"><div class="panel" id="panel"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
-const VERSION = "2.0";
+const VERSION = "2.1";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -989,6 +993,32 @@ $("#imFile").onchange = e => { if (e.target.files[0]) importJSON(e.target.files[
 $$("[data-s]").forEach(i => { i.value = LS.get(i.dataset.s, i.dataset.s === "oaModel" ? "gpt-5.6" : ""); i.oninput = () => LS.set(i.dataset.s, i.value); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && gh.ok() && Date.now() - +LS.get("lastSync", "0") > 30000) sync(false); });
 
+/* ---------- updates ---------- */
+let newVersion = "", lastCheck = 0;
+const isNewer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function checkUpdate(manual) {
+  if (!manual && Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  try {
+    const r = await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("status " + r.status);
+    const m = (await r.text()).match(/const VERSION = "([\d.]+)"/);
+    if (!m) throw new Error("no version");
+    if (isNewer(m[1], VERSION)) { newVersion = m[1]; $("#updText").textContent = "Version " + m[1] + " is ready"; $("#upd").hidden = false; }
+    else if (manual) toast("You have the latest version, v" + VERSION);
+  } catch (e) { if (manual) toast("Could not check. Are you online?"); }
+}
+async function applyUpdate() {
+  const btn = $("#updGo"); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`;
+  /* refresh the saved copy of the address the Home Screen icon opens, then load the new page */
+  try { await Promise.all([...new Set([location.href.split("#")[0], location.origin + location.pathname])].map(u => fetch(u, { cache: "reload" }).then(r => r.text()))); }
+  catch (e) { btn.disabled = false; btn.textContent = "Update"; return toast("Could not update. Are you online?"); }
+  location.replace(location.pathname + "?v=" + newVersion);
+}
+$("#updGo").onclick = applyUpdate;
+$("#updCheck").onclick = () => checkUpdate(true);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+
 /* ---------- start ---------- */
 function makeIcon() {
   try {
@@ -1000,7 +1030,7 @@ function makeIcon() {
   } catch (e) {}
 }
 (async function init() {
-  makeIcon();
+  makeIcon(); checkUpdate();
   $("#ver").textContent = "Book Log v" + VERSION;
   try { db = await openDB(); } catch (e) { toast("Storage is unavailable here, so books will not be kept.", 5000); }
   books = await dbAll("books");
