@@ -201,7 +201,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 
     <section class="view" id="v-recs">
       <div class="top"><h1>Discover</h1></div>
-      <div class="sub">Recommendations based on what you have read and rated.</div>
+      <div class="sub">Based on what you have read and rated, and on your want to read list.</div>
       <div class="panel-card">
         <label for="mood" style="margin-top:0">Anything in mind? (optional)</label>
         <input id="mood" placeholder="e.g. short sci-fi, a good biography, something light" autocomplete="off">
@@ -280,7 +280,7 @@ label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:14p
 
 <script>
 "use strict";
-const VERSION = "2.2";
+const VERSION = "2.3";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -737,24 +737,26 @@ async function getRecs(seed) {
   if (recBusy) return;
   const st = $("#recStatus"), btn = $("#recGo");
   const read = live().filter(b => b.shelf === "read");
-  if (!read.length && !seed) { st.className = "note err"; st.textContent = "Log a few books you have read first, with ratings."; return; }
+  const wanted = live().filter(b => b.shelf === "want").sort((a, b) => b.addedAt - a.addedAt);
+  if (!read.length && !wanted.length && !seed) { st.className = "note err"; st.textContent = "Add a few books first, either read or want to read."; return; }
   recBusy = true; btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Thinking...`; st.className = "note"; st.textContent = seed ? "Looking for books like " + seed.title + "..." : "";
   try {
     const top = read.slice().sort((a, b) => b.rating - a.rating || (b.dateRead || "").localeCompare(a.dateRead || "")).slice(0, 120);
     const lines = top.map(b => `- ${b.title} by ${b.author} | ${b.rating ? b.rating + "/5" : "unrated"}${b.notes ? " | notes: " + b.notes.replace(/\s+/g, " ").slice(0, 140) : ""}`).join("\n");
-    const want = live().filter(b => b.shelf === "want").map(b => `${b.title} by ${b.author}`);
+    /* notes that came from an earlier recommendation are not the reader's own words */
+    const want = wanted.slice(0, 100).map((b, i) => `- ${b.title}${b.author ? " by " + b.author : ""}${b.notes && !b.notes.startsWith("Recommended: ") ? " | my note: " + b.notes.replace(/\s+/g, " ").slice(0, 140) : ""}${b.synopsis && i < 40 ? " | about: " + b.synopsis.slice(0, 160) : ""}`);
     const no = dismissed().slice(-60);
     const mood = seed ? "" : $("#mood").value.trim(), taste = profile.text.trim();
-    const ask = seed ? `Recommend 5 books that are close to "${seed.title}"${seed.author ? " by " + seed.author : ""} in theme, tone, style or ideas. That similarity comes first; use my taste to choose between candidates.${seed.notes ? " My notes on it: " + seed.notes.slice(0, 600) : ""}${seed.synopsis ? " About it: " + seed.synopsis.slice(0, 500) : ""} At most one may be by the same author.` : "Recommend 5 books I am likely to enjoy, based on my ratings and notes. Weigh 4 and 5 star books most, and avoid what I rated low.";
+    const ask = seed ? `Recommend 5 books that are close to "${seed.title}"${seed.author ? " by " + seed.author : ""} in theme, tone, style or ideas. That similarity comes first; use my taste to choose between candidates.${seed.notes ? " My notes on it: " + seed.notes.slice(0, 600) : ""}${seed.synopsis ? " About it: " + seed.synopsis.slice(0, 500) : ""} At most one may be by the same author.` : "Recommend 5 books I am likely to enjoy, based on both the books I have read and my want to read list. Ratings and notes show what I actually enjoyed, so weigh 4 and 5 star books most and avoid what I rated low. The want to read list shows what I am curious about now, so let its subjects, genres and authors shape the picks too. When both lists have books, include at least two picks inspired mainly by the want to read list.";
     const prompt = `I log the books I read. ${ask}
 ${taste ? "\nMy taste profile, in my own words. Respect what I say I avoid:\n" + taste + "\n" : ""}
 Books I have read:
 ${lines || "(none logged yet)"}
-${want.length ? "\nAlready on my want to read list (do not suggest): " + want.join("; ") : ""}
+${want.length ? "\nMy want to read list. I have not read these yet. Use them as a sign of my interests, but do not suggest them, as I already have them listed:\n" + want.join("\n") : ""}
 ${no.length ? "\nI said no to these (do not suggest): " + no.join("; ") : ""}
 ${mood ? "\nWhat I feel like now: " + mood : ""}
 
-Rules: only real, published books. Do not suggest anything I have already read. Mix well-known and lesser-known picks. Give each a one or two sentence reason that ${seed ? "says what it shares with that book" : "refers to my own taste"}. Do not use em dashes.
+Rules: only real, published books. Do not suggest anything I have already read or already listed. Mix well-known and lesser-known picks. Give each a one or two sentence reason that ${seed ? "says what it shares with that book" : "refers to my own taste, naming the read or want to read book that led to it"}. Do not use em dashes.
 Reply as JSON only: {"recommendations":[{"title":"","author":"","reason":""}]}`;
     const out = await openai([{ role: "system", content: "You are a thoughtful book recommender. Reply with valid JSON only." }, { role: "user", content: prompt }], true);
     const list = (JSON.parse(out).recommendations || []).filter(r => r.title);
@@ -798,12 +800,12 @@ function takeProfile(p) {
   setProfile(p.text, p.updatedAt); $("#taste").value = p.text;
 }
 async function writeTaste() {
-  const st = $("#tasteStatus"), btn = $("#tasteGo"), read = live().filter(b => b.shelf === "read");
-  if (read.length < 3) { st.className = "note err"; st.textContent = "Log at least 3 books you have read first."; return; }
+  const st = $("#tasteStatus"), btn = $("#tasteGo"), all = live();
+  if (all.length < 3) { st.className = "note err"; st.textContent = "Add at least 3 books first, either read or want to read."; return; }
   btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Writing`; st.className = "note"; st.textContent = "";
   const was = profile.text;
   try {
-    const out = await openai([{ role: "user", content: `Write my reading taste profile from this log. Write in the first person, under 130 words, as two short paragraphs: what I love (themes, style, pace, kinds of book) and what I tend to avoid. Base it only on the evidence: ratings and notes matter most. Be specific, and do not invent dislikes the log does not support; if there is little sign of what I avoid, say so. Plain text, no headings, no em dashes.
+    const out = await openai([{ role: "user", content: `Write my reading taste profile from this log. Write in the first person, under 130 words, as two short paragraphs: what I love (themes, style, pace, kinds of book) and what I tend to avoid. Base it only on the evidence: ratings and notes on books I have read matter most, and want to read books show what I am curious about but have not tried yet. Be specific, and do not invent dislikes the log does not support; if there is little sign of what I avoid, say so. Plain text, no headings, no em dashes.
 ${was.trim() ? "\nMy current profile, which I may have edited. Keep the preferences I state in it:\n" + was.trim() + "\n" : ""}
 Books:
 ${libraryText(live()).text}` }]);
